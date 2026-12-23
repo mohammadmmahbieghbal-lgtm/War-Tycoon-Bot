@@ -49,6 +49,9 @@ class OverlayService : Service() {
     private var screenWidth = 0
     private var screenHeight = 0
     private var lastUpdate = 0L
+    private var smoothedTargetOffset = 0f
+    private var hasSmoothedTarget = false
+    private var routeMissingFrames = 0
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_START) {
@@ -251,7 +254,7 @@ class OverlayService : Service() {
 
     private fun analyzeImage(image: Image) {
         val now = System.currentTimeMillis()
-        if (now - lastUpdate < 650) return
+        if (now - lastUpdate < 500) return
         lastUpdate = now
 
         val plane = image.planes[0]
@@ -261,7 +264,7 @@ class OverlayService : Service() {
         val data = ByteArray(buffer.remaining())
         buffer.get(data)
 
-        // Sample a coarse grid and ignore the extreme top/bottom HUD areas.
+        // Analyze a coarse grid while ignoring the extreme HUD areas.
         val step = 4
         val width = image.width
         val height = image.height
@@ -288,8 +291,7 @@ class OverlayService : Service() {
             }
         }
 
-        // Select the largest connected green route region and measure its horizontal
-        // position in three vertical bands to estimate the route's direction.
+        // Track the largest connected green component across three vertical bands.
         val visited = BooleanArray(mask.size)
         val queue = IntArray(mask.size)
         var bestCount = 0
@@ -348,39 +350,76 @@ class OverlayService : Service() {
         }
 
         if (bestCount < 8) {
-            updateStatus("خط سبز پیدا نشد؛ دوربین بازی را طوری تنظیم کن که مسیر دیده شود.")
+            routeMissingFrames++
+            if (routeMissingFrames >= 4) {
+                updateStatus(
+                    "خط سبز چند لحظه دیده نشده است.\n" +
+                    "ممکن است مسیر از دید خارج یا موقتاً پوشیده شده باشد.\n" +
+                    "پایان مأموریت تأیید نشده؛ نشانگر مقصد را بررسی کن."
+                )
+            } else {
+                updateStatus("خط سبز پیدا نشد؛ دوربین بازی را طوری تنظیم کن که مسیر دیده شود.")
+            }
+            hasSmoothedTarget = false
             return
         }
 
+        routeMissingFrames = 0
         val centerX = width / 2
-        val centerY = height / 2
-        val hasRouteShape = bestBandCount[0] >= 3 && bestBandCount[2] >= 3
-        val nearX = if (hasRouteShape) (bestBandX[2] / bestBandCount[2]).toInt()
-                    else (bestSumX / bestCount).toInt()
-        val farX = if (hasRouteShape) (bestBandX[0] / bestBandCount[0]).toInt()
-                   else nearX
-        val nearOffset = nearX - centerX
+        val hasNear = bestBandCount[2] >= 3
+        val hasMiddle = bestBandCount[1] >= 3
+        val hasFar = bestBandCount[0] >= 3
+        val bandCenter = IntArray(3) { index ->
+            if (bestBandCount[index] > 0) (bestBandX[index] / bestBandCount[index]).toInt() else -1
+        }
+        val nearX = if (hasNear) bandCenter[2] else (bestSumX / bestCount).toInt()
+        val middleX = if (hasMiddle) bandCenter[1] else nearX
+        val farX = if (hasFar) bandCenter[0] else middleX
+
+        // A stable visual waypoint is calculated ahead of the nearest path segment.
+        // This is guidance only and does not inject touch input into the game.
+        val targetX = (nearX * 0.70f + middleX * 0.30f).toInt()
+        val rawOffset = targetX - centerX
+        smoothedTargetOffset = if (!hasSmoothedTarget) {
+            rawOffset.toFloat().also { hasSmoothedTarget = true }
+        } else {
+            smoothedTargetOffset * 0.65f + rawOffset * 0.35f
+        }
+        val offset = smoothedTargetOffset.toInt()
         val routeShift = farX - nearX
 
         val position = when {
-            nearOffset < -width / 12 -> "مسیر نزدیک در سمت چپ است"
-            nearOffset > width / 12 -> "مسیر نزدیک در سمت راست است"
+            nearX < centerX - width / 12 -> "مسیر نزدیک در سمت چپ است"
+            nearX > centerX + width / 12 -> "مسیر نزدیک در سمت راست است"
             else -> "مسیر نزدیک روبه‌رو است"
         }
         val routeTurn = when {
-            !hasRouteShape -> "برای تشخیص پیچ، بخش بیشتری از خط باید دیده شود"
-            routeShift < -width / 14 -> "ادامه مسیر به چپ می‌پیچد"
-            routeShift > width / 14 -> "ادامه مسیر به راست می‌پیچد"
-            else -> "ادامه مسیر تقریباً مستقیم است"
+            !(hasNear && hasFar) -> "برای پیش‌بینی پیچ، بخش بیشتری از خط باید دیده شود"
+            routeShift < -width / 14 -> "پیش‌بینی مسیر: پیچ به چپ"
+            routeShift > width / 14 -> "پیش‌بینی مسیر: پیچ به راست"
+            else -> "پیش‌بینی مسیر: تقریباً مستقیم"
+        }
+        val steeringHint = when {
+            offset < -width / 18 -> "نقطه راهنما سمت چپ است؛ مسیر را به چپ دنبال کن"
+            offset > width / 18 -> "نقطه راهنما سمت راست است؛ مسیر را به راست دنبال کن"
+            else -> "نقطه راهنما نزدیک مرکز است؛ مستقیم ادامه بده"
         }
         val confidence = when {
-            bestCount >= 80 && hasRouteShape -> "زیاد"
-            bestCount >= 25 -> "متوسط"
+            bestCount >= 80 && hasNear && hasMiddle && hasFar -> "زیاد"
+            bestCount >= 25 && hasNear -> "متوسط"
             else -> "کم"
         }
-        val distance = sqrt((nearOffset.toDouble() * nearOffset) +
-            ((height - (bestSumY / bestCount).toInt()).toDouble().let { it * it })).toInt()
-        updateStatus("$position\n$routeTurn\nوضوح تشخیص: $confidence • $bestCount نمونه\nفاصله تقریبی از مرکز: $distance پیکسل")
+        val distance = sqrt(
+            (nearX - centerX).toDouble() * (nearX - centerX) +
+            (height - (bestSumY / bestCount).toInt()).toDouble().let { it * it }
+        ).toInt()
+
+        updateStatus(
+            "$position\n$routeTurn\n$steeringHint\n" +
+            "نقطه هدف: ${((targetX * 100) / width).coerceIn(0, 100)}٪ عرض صفحه\n" +
+            "وضوح تشخیص: $confidence • $bestCount نمونه\n" +
+            "فاصله تقریبی از مرکز: $distance پیکسل"
+        )
     }
 
     private fun updateStatus(message: String) {
