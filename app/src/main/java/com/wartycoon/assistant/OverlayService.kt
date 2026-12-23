@@ -288,12 +288,15 @@ class OverlayService : Service() {
             }
         }
 
-        // Keep the largest connected green region instead of averaging unrelated green UI pixels.
+        // Select the largest connected green route region and measure its horizontal
+        // position in three vertical bands to estimate the route's direction.
         val visited = BooleanArray(mask.size)
         val queue = IntArray(mask.size)
         var bestCount = 0
         var bestSumX = 0L
         var bestSumY = 0L
+        var bestBandX = LongArray(3)
+        var bestBandCount = IntArray(3)
 
         for (start in mask.indices) {
             if (!mask[start] || visited[start]) continue
@@ -304,14 +307,21 @@ class OverlayService : Service() {
             var componentCount = 0
             var componentSumX = 0L
             var componentSumY = 0L
+            val bandX = LongArray(3)
+            val bandCount = IntArray(3)
 
             while (head < tail) {
                 val current = queue[head++]
                 val gx = current % columns
                 val gy = current / columns
+                val px = (gx * step + step / 2).coerceAtMost(width - 1)
+                val py = (startY + gy * step + step / 2).coerceAtMost(height - 1)
                 componentCount++
-                componentSumX += (gx * step + step / 2).coerceAtMost(width - 1)
-                componentSumY += (startY + gy * step + step / 2).coerceAtMost(height - 1)
+                componentSumX += px
+                componentSumY += py
+                val band = (gy * 3 / rows).coerceIn(0, 2)
+                bandX[band] += px.toLong()
+                bandCount[band]++
 
                 for (oy in -1..1) {
                     for (ox in -1..1) {
@@ -332,40 +342,45 @@ class OverlayService : Service() {
                 bestCount = componentCount
                 bestSumX = componentSumX
                 bestSumY = componentSumY
+                bestBandX = bandX
+                bestBandCount = bandCount
             }
         }
 
         if (bestCount < 8) {
-            updateStatus("مسیر سبز واضحی پیدا نشد. زاویه دید یا روشنایی صفحه را تغییر دهید.")
+            updateStatus("خط سبز پیدا نشد؛ دوربین بازی را طوری تنظیم کن که مسیر دیده شود.")
             return
         }
 
-        val targetX = (bestSumX / bestCount).toInt()
-        val targetY = (bestSumY / bestCount).toInt()
-        val dx = targetX - width / 2
-        val dy = targetY - height / 2
-        val horizontal = when {
-            dx < -width / 12 -> "چپ"
-            dx > width / 12 -> "راست"
-            else -> "وسط"
+        val centerX = width / 2
+        val centerY = height / 2
+        val hasRouteShape = bestBandCount[0] >= 3 && bestBandCount[2] >= 3
+        val nearX = if (hasRouteShape) (bestBandX[2] / bestBandCount[2]).toInt()
+                    else (bestSumX / bestCount).toInt()
+        val farX = if (hasRouteShape) (bestBandX[0] / bestBandCount[0]).toInt()
+                   else nearX
+        val nearOffset = nearX - centerX
+        val routeShift = farX - nearX
+
+        val position = when {
+            nearOffset < -width / 12 -> "مسیر نزدیک در سمت چپ است"
+            nearOffset > width / 12 -> "مسیر نزدیک در سمت راست است"
+            else -> "مسیر نزدیک روبه‌رو است"
         }
-        val vertical = when {
-            dy < -height / 12 -> "بالا"
-            dy > height / 12 -> "پایین"
-            else -> "هم‌سطح"
-        }
-        val direction = if (horizontal == "وسط" && vertical == "هم‌سطح") {
-            "نشانه سبز نزدیک مرکز صفحه است"
-        } else {
-            "نشانه سبز: $vertical، $horizontal"
+        val routeTurn = when {
+            !hasRouteShape -> "برای تشخیص پیچ، بخش بیشتری از خط باید دیده شود"
+            routeShift < -width / 14 -> "ادامه مسیر به چپ می‌پیچد"
+            routeShift > width / 14 -> "ادامه مسیر به راست می‌پیچد"
+            else -> "ادامه مسیر تقریباً مستقیم است"
         }
         val confidence = when {
-            bestCount >= 80 -> "زیاد"
+            bestCount >= 80 && hasRouteShape -> "زیاد"
             bestCount >= 25 -> "متوسط"
             else -> "کم"
         }
-        val distance = sqrt((dx.toDouble() * dx) + (dy.toDouble() * dy)).toInt()
-        updateStatus("$direction\nوضوح تشخیص: $confidence • $bestCount نمونه\nفاصله از مرکز: $distance پیکسل")
+        val distance = sqrt((nearOffset.toDouble() * nearOffset) +
+            ((height - (bestSumY / bestCount).toInt()).toDouble().let { it * it })).toInt()
+        updateStatus("$position\n$routeTurn\nوضوح تشخیص: $confidence • $bestCount نمونه\nفاصله تقریبی از مرکز: $distance پیکسل")
     }
 
     private fun updateStatus(message: String) {
