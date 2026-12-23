@@ -1,41 +1,113 @@
 package com.wartycoon.assistant
-
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.os.Build
-import android.util.DisplayMetrics
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityNodeInfo
+import kotlin.math.abs
 
 class JoystickAccessibilityService : AccessibilityService() {
     companion object {
-        @Volatile
-        var instance: JoystickAccessibilityService? = null
+        @Volatile var instance: JoystickAccessibilityService? = null
             private set
     }
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var autoActive = false
+    private var generation = 0
+    private var currentStroke: GestureDescription.StrokeDescription? = null
+    private var lastX = 0f
+    private var lastY = 0f
+    private var desiredOffset = 0f
 
-    override fun onServiceConnected() {
-        super.onServiceConnected()
-        instance = this
-    }
-
+    override fun onServiceConnected() { super.onServiceConnected(); instance = this }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
-
-    override fun onInterrupt() = Unit
+    override fun onInterrupt() { stopAutoSteering() }
 
     fun walkForwardForTest(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+        stopAutoSteering()
         val metrics = resources.displayMetrics
         val startX = metrics.widthPixels * 0.16f
         val startY = metrics.heightPixels * 0.80f
         val endY = startY - (48f * metrics.density)
-        val path = Path().apply {
-            moveTo(startX, startY)
-            lineTo(startX, endY)
-        }
+        val path = Path().apply { moveTo(startX, startY); lineTo(startX, endY) }
         val stroke = GestureDescription.StrokeDescription(path, 0, 1200)
+        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, mainHandler)
+    }
+
+    fun startAutoSteering(offsetRatio: Float): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || autoActive) return false
+        desiredOffset = offsetRatio.coerceIn(-1f, 1f)
+        val metrics = resources.displayMetrics
+        lastX = metrics.widthPixels * 0.16f
+        lastY = metrics.heightPixels * 0.80f
+        autoActive = true
+        val token = ++generation
+        val end = steeringEndpoint(desiredOffset)
+        val path = Path().apply { moveTo(lastX, lastY); lineTo(end.first, end.second) }
+        lastX = end.first
+        lastY = end.second
+        return dispatchAutoStroke(GestureDescription.StrokeDescription(path, 0, 600, true), token)
+    }
+
+    fun updateAutoSteering(offsetRatio: Float) {
+        if (autoActive) desiredOffset = offsetRatio.coerceIn(-1f, 1f)
+    }
+
+    fun stopAutoSteering() {
+        if (!autoActive && currentStroke == null) return
+        autoActive = false
+        generation++
+        currentStroke = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && lastX > 0f && lastY > 0f) {
+            val path = Path().apply { moveTo(lastX, lastY); lineTo(lastX, lastY) }
+            val release = GestureDescription.StrokeDescription(path, 0, 50)
+            dispatchGesture(GestureDescription.Builder().addStroke(release).build(), null, mainHandler)
+        }
+    }
+
+    private fun steeringEndpoint(offset: Float): Pair<Float, Float> {
+        val metrics = resources.displayMetrics
+        val maxHorizontal = 38f * metrics.density
+        val forward = 48f * metrics.density
+        val deadZone = if (abs(offset) < 0.08f) 0f else offset
+        val centerX = metrics.widthPixels * 0.16f
+        val centerY = metrics.heightPixels * 0.80f
+        val x = (centerX + deadZone * maxHorizontal).coerceIn(1f, metrics.widthPixels - 1f)
+        val y = (centerY - forward).coerceIn(1f, metrics.heightPixels - 1f)
+        return Pair(x, y)
+    }
+
+    private fun dispatchAutoStroke(stroke: GestureDescription.StrokeDescription, token: Int): Boolean {
+        currentStroke = stroke
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        return dispatchGesture(gesture, null, null)
+        val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                if (autoActive && token == generation) continueAutoStroke(token)
+            }
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                if (token == generation) { autoActive = false; currentStroke = null }
+            }
+        }, mainHandler)
+        if (!accepted && token == generation) { autoActive = false; currentStroke = null }
+        return accepted
+    }
+
+    private fun continueAutoStroke(token: Int) {
+        if (!autoActive || token != generation) return
+        val previous = currentStroke ?: run { autoActive = false; return }
+        val end = steeringEndpoint(desiredOffset)
+        val path = Path().apply { moveTo(lastX, lastY); lineTo(end.first, end.second) }
+        lastX = end.first
+        lastY = end.second
+        dispatchAutoStroke(previous.continueStroke(path, 0, 600, true), token)
+    }
+
+    override fun onDestroy() {
+        stopAutoSteering()
+        if (instance === this) instance = null
+        super.onDestroy()
     }
 }

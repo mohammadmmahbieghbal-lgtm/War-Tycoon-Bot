@@ -42,6 +42,10 @@ class OverlayService : Service() {
     private var windowManager: WindowManager? = null
     private var panel: LinearLayout? = null
     private var statusView: TextView? = null
+    private var autoButton: Button? = null
+    private var autoDriveEnabled = false
+    private var hasUsableRoute = false
+    private var latestRouteOffsetRatio = 0f
     private var projection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
@@ -178,6 +182,21 @@ class OverlayService : Service() {
         walkParams.bottomMargin = dp(8)
         card.addView(walkTest, walkParams)
 
+        autoButton = Button(this).apply {
+            text = "▶  شروع حرکت خودکار"
+            textSize = 12f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(31, 112, 91))
+                cornerRadius = dp(11).toFloat()
+            }
+            setOnClickListener { toggleAutoDrive() }
+        }
+        val autoParams = LinearLayout.LayoutParams(-1, dp(42))
+        autoParams.bottomMargin = dp(8)
+        card.addView(autoButton, autoParams)
+
         val close = Button(this).apply {
             text = "توقف راهنما"
             textSize = 12f
@@ -228,6 +247,35 @@ class OverlayService : Service() {
 
         panel = card
         windowManager?.addView(card, params)
+    }
+
+    private fun toggleAutoDrive() {
+        val controller = JoystickAccessibilityService.instance
+        if (autoDriveEnabled) {
+            autoDriveEnabled = false
+            controller?.stopAutoSteering()
+            updateAutoButton()
+            updateStatus("حرکت خودکار متوقف شد.")
+            return
+        }
+        if (controller == null) {
+            updateStatus("ابتدا سرویس دسترس‌پذیری جوی‌استیک را فعال کن.")
+            try { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
+            return
+        }
+        if (!hasUsableRoute) {
+            updateStatus("ابتدا خط سبز مأموریت را واضح در صفحه ببین تا مسیر تأیید شود.")
+            return
+        }
+        autoDriveEnabled = controller.startAutoSteering(latestRouteOffsetRatio)
+        updateAutoButton()
+        updateStatus(if (autoDriveEnabled) "حرکت خودکار فعال شد؛ مسیر سبز را دنبال می‌کنم." else "شروع حرکت خودکار انجام نشد؛ سرویس دسترس‌پذیری را بررسی کن.")
+    }
+
+    private fun updateAutoButton() {
+        autoButton?.post {
+            autoButton?.text = if (autoDriveEnabled) "■  توقف حرکت خودکار" else "▶  شروع حرکت خودکار"
+        }
     }
 
     private fun beginCapture(intent: Intent) {
@@ -411,6 +459,12 @@ class OverlayService : Service() {
 
         if (bestCount < 8) {
             routeMissingFrames++
+            hasUsableRoute = false
+            if (autoDriveEnabled && routeMissingFrames >= 2) {
+                autoDriveEnabled = false
+                JoystickAccessibilityService.instance?.stopAutoSteering()
+                updateAutoButton()
+            }
             if (routeMissingFrames >= 4) {
                 updateStatus(
                     "خط سبز چند لحظه دیده نشده است.\n" +
@@ -469,6 +523,18 @@ class OverlayService : Service() {
             bestCount >= 25 && hasNear -> "متوسط"
             else -> "کم"
         }
+
+        hasUsableRoute = confidence != "کم"
+        latestRouteOffsetRatio = (offset / (width / 2f)).coerceIn(-1f, 1f)
+        if (autoDriveEnabled) {
+            if (hasUsableRoute) {
+                JoystickAccessibilityService.instance?.updateAutoSteering(latestRouteOffsetRatio)
+            } else {
+                autoDriveEnabled = false
+                JoystickAccessibilityService.instance?.stopAutoSteering()
+                updateAutoButton()
+            }
+        }
         val distance = sqrt(
             (nearX - centerX).toDouble() * (nearX - centerX) +
             (height - (bestSumY / bestCount).toInt()).toDouble().let { it * it }
@@ -487,6 +553,8 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
+        autoDriveEnabled = false
+        JoystickAccessibilityService.instance?.stopAutoSteering()
         try { virtualDisplay?.release() } catch (_: Exception) {}
         try { imageReader?.close() } catch (_: Exception) {}
         try { projection?.stop() } catch (_: Exception) {}
