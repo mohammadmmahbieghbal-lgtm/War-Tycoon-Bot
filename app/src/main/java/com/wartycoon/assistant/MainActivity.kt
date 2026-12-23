@@ -15,10 +15,16 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.content.FileProvider
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 
 class MainActivity : Activity() {
     private lateinit var info: TextView
     private val captureRequest = 4102
+    private var updateButton: Button? = null
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
@@ -127,6 +133,19 @@ class MainActivity : Activity() {
         stopParams.topMargin = dp(10)
         content.addView(stop, stopParams)
 
+        val update = Button(this).apply {
+            text = "↻   بررسی و نصب به‌روزرسانی"
+            textSize = 14f
+            isAllCaps = false
+            setTextColor(Color.rgb(210, 239, 229))
+            background = rounded(Color.rgb(22, 66, 61), 16, Color.rgb(45, 133, 105))
+            setOnClickListener { checkForUpdates() }
+        }
+        val updateParams = LinearLayout.LayoutParams(-1, dp(52))
+        updateParams.topMargin = dp(18)
+        content.addView(update, updateParams)
+        updateButton = update
+
         val statusCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(15), dp(16), dp(15))
@@ -149,6 +168,69 @@ class MainActivity : Activity() {
         rootLayout.addView(scroll)
         setContentView(rootLayout)
     }
+
+
+    private fun checkForUpdates() {
+        updateButton?.isEnabled = false
+        info.text = "در حال بررسی نسخه جدید…"
+        Thread {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL("https://api.github.com/repos/mohammadmmahbieghbal-lgtm/War-Tycoon-Bot/releases/latest").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 12000
+                    readTimeout = 15000
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "WarTycoonAssistant")
+                }
+                if (connection.responseCode != 200) throw Exception("ارتباط با سرور به‌روزرسانی برقرار نشد.")
+                val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+                val latestVersion = json.optString("tag_name").removePrefix("v")
+                val assets = json.optJSONArray("assets") ?: throw Exception("فایل نصب در انتشار پیدا نشد.")
+                var apkUrl: String? = null
+                for (i in 0 until assets.length()) {
+                    val asset = assets.getJSONObject(i)
+                    if (asset.optString("name").endsWith(".apk", true)) {
+                        apkUrl = asset.optString("browser_download_url")
+                        break
+                    }
+                }
+                if (apkUrl.isNullOrBlank()) throw Exception("فایل APK نسخه جدید موجود نیست.")
+                val currentVersion = packageManager.getPackageInfo(packageName, 0).versionName ?: "0"
+                if (latestVersion == currentVersion) {
+                    runOnUiThread { info.text = "✓  برنامه به‌روز است. نسخه $currentVersion" }
+                    return@Thread
+                }
+
+                runOnUiThread { info.text = "نسخه $latestVersion پیدا شد؛ در حال دریافت فایل…" }
+                val downloadConnection = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 15000
+                    readTimeout = 30000
+                    instanceFollowRedirects = true
+                }
+                val apkFile = File(cacheDir, "war-tycoon-update.apk")
+                downloadConnection.inputStream.use { input ->
+                    apkFile.outputStream().use { output -> input.copyTo(output) }
+                }
+                downloadConnection.disconnect()
+
+                val apkUri = FileProvider.getUriForFile(this, "$packageName.provider", apkFile)
+                val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(apkUri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                runOnUiThread {
+                    info.text = "دانلود کامل شد؛ تأیید نصب نسخه جدید را انجام بده."
+                    startActivity(installIntent)
+                }
+            } catch (e: Exception) {
+                runOnUiThread { info.text = "به‌روزرسانی ناموفق بود: ${e.message ?: "خطای نامشخص"}" }
+            } finally {
+                connection?.disconnect()
+                runOnUiThread { updateButton?.isEnabled = true }
+            }
+        }.start()
+    }
+
 
     private fun beginAssistant() {
         if (!Settings.canDrawOverlays(this)) {
