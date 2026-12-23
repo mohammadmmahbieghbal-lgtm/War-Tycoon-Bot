@@ -296,6 +296,7 @@ class OverlayService : Service() {
         val queue = IntArray(mask.size)
         var bestCount = 0
         var bestMaxGy = -1
+        var bestScore = Float.NEGATIVE_INFINITY
         var bestSumX = 0L
         var bestSumY = 0L
         var bestBandX = LongArray(3)
@@ -343,14 +344,31 @@ class OverlayService : Service() {
                 }
             }
 
-            // Prefer the component that reaches lowest on screen: in the game view,
-            // the lower visible route segment is generally closer to the player.
-            // Use component size as a tie-breaker to avoid switching to tiny green noise.
+            // Prefer a low (nearby) component, but keep following the previously
+            // selected route instead of jumping to another green line on screen.
+            val candidateX = if (bandCount[2] >= 3) {
+                (bandX[2] / bandCount[2]).toInt()
+            } else {
+                (componentSumX / componentCount).toInt()
+            }
+            val nearness = (componentMaxGy.toFloat() / (rows - 1).coerceAtLeast(1)).coerceIn(0f, 1f)
+            val continuity = if (hasSmoothedTarget) {
+                val previousX = width / 2f + smoothedTargetOffset
+                (1f - abs(candidateX - previousX) / width.toFloat()).coerceIn(0f, 1f)
+            } else {
+                nearness
+            }
+            val score = if (hasSmoothedTarget) {
+                nearness * 0.40f + continuity * 0.60f
+            } else {
+                nearness
+            }
+            // Ignore tiny green noise; use component size only as a close-score tie-breaker.
             if (componentCount >= 12 &&
-                (componentMaxGy > bestMaxGy ||
-                 (componentMaxGy == bestMaxGy && componentCount > bestCount))) {
+                (score > bestScore || (score == bestScore && componentCount > bestCount))) {
                 bestCount = componentCount
                 bestMaxGy = componentMaxGy
+                bestScore = score
                 bestSumX = componentSumX
                 bestSumY = componentSumY
                 bestBandX = bandX
