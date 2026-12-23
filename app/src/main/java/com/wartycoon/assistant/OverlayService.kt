@@ -295,6 +295,7 @@ class OverlayService : Service() {
         val visited = BooleanArray(mask.size)
         val queue = IntArray(mask.size)
         var bestCount = 0
+        var bestMaxGy = -1
         var bestSumX = 0L
         var bestSumY = 0L
         var bestBandX = LongArray(3)
@@ -307,6 +308,7 @@ class OverlayService : Service() {
             queue[tail++] = start
             visited[start] = true
             var componentCount = 0
+            var componentMaxGy = -1
             var componentSumX = 0L
             var componentSumY = 0L
             val bandX = LongArray(3)
@@ -319,6 +321,7 @@ class OverlayService : Service() {
                 val px = (gx * step + step / 2).coerceAtMost(width - 1)
                 val py = (startY + gy * step + step / 2).coerceAtMost(height - 1)
                 componentCount++
+                if (gy > componentMaxGy) componentMaxGy = gy
                 componentSumX += px
                 componentSumY += py
                 val band = (gy * 3 / rows).coerceIn(0, 2)
@@ -340,8 +343,14 @@ class OverlayService : Service() {
                 }
             }
 
-            if (componentCount > bestCount) {
+            // Prefer the component that reaches lowest on screen: in the game view,
+            // the lower visible route segment is generally closer to the player.
+            // Use component size as a tie-breaker to avoid switching to tiny green noise.
+            if (componentCount >= 12 &&
+                (componentMaxGy > bestMaxGy ||
+                 (componentMaxGy == bestMaxGy && componentCount > bestCount))) {
                 bestCount = componentCount
+                bestMaxGy = componentMaxGy
                 bestSumX = componentSumX
                 bestSumY = componentSumY
                 bestBandX = bandX
