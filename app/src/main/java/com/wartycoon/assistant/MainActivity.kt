@@ -42,7 +42,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val background = LinearLayout(this).apply {
+        val rootLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(24), dp(20), dp(20))
             setBackgroundColor(Color.rgb(8, 15, 29))
@@ -146,8 +146,8 @@ class MainActivity : Activity() {
         content.addView(footer)
 
         scroll.addView(content)
-        background.addView(scroll)
-        setContentView(background)
+        rootLayout.addView(scroll)
+        setContentView(rootLayout)
     }
 
     private fun beginAssistant() {
