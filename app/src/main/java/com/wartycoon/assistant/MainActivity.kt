@@ -176,14 +176,16 @@ class MainActivity : Activity() {
         Thread {
             var connection: HttpURLConnection? = null
             try {
-                connection = (URL("https://api.github.com/repos/mohammadmmahbieghbal-lgtm/War-Tycoon-Bot/releases/latest").openConnection() as HttpURLConnection).apply {
+                connection = (URL("https://api.github.com/repos/mohammadmmahbieghbal-lgtm/War-Tycoon-Bot/releases?per_page=1").openConnection() as HttpURLConnection).apply {
                     connectTimeout = 12000
                     readTimeout = 15000
                     setRequestProperty("Accept", "application/vnd.github+json")
                     setRequestProperty("User-Agent", "WarTycoonAssistant")
                 }
                 if (connection.responseCode != 200) throw Exception("ارتباط با سرور به‌روزرسانی برقرار نشد.")
-                val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+                val releases = org.json.JSONArray(connection.inputStream.bufferedReader().use { it.readText() })
+                if (releases.length() == 0) throw Exception("هنوز نسخه‌ای منتشر نشده است.")
+                val json = releases.getJSONObject(0)
                 val latestVersion = json.optString("tag_name").removePrefix("v")
                 val assets = json.optJSONArray("assets") ?: throw Exception("فایل نصب در انتشار پیدا نشد.")
                 var apkUrl: String? = null
