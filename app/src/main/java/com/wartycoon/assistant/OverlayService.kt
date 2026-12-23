@@ -20,6 +20,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowManager
@@ -144,6 +145,38 @@ class OverlayService : Service() {
             minWidth = dp(190)
         }
         card.addView(statusView)
+
+        val walkTest = Button(this).apply {
+            text = "تست حرکت رو به جلو (۱ ثانیه)"
+            textSize = 12f
+            isAllCaps = false
+            setTextColor(Color.rgb(5, 28, 25))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(61, 220, 157))
+                cornerRadius = dp(11).toFloat()
+            }
+            setOnClickListener {
+                val controller = JoystickAccessibilityService.instance
+                if (controller == null) {
+                    updateStatus("برای کنترل جوی‌استیک، سرویس دسترس‌پذیری برنامه را فعال کن.")
+                    try {
+                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (_: Exception) {
+                        updateStatus("تنظیمات دسترس‌پذیری گوشی را باز کن و سرویس War Tycoon Assistant را فعال کن.")
+                    }
+                } else {
+                    val accepted = controller.walkForwardForTest()
+                    updateStatus(if (accepted) {
+                        "حرکت آزمایشی ارسال شد؛ اگر کاراکتر حرکت نکرد، محل جوی‌استیک را با تصویر بازی تنظیم می‌کنیم."
+                    } else {
+                        "گوشی حرکت آزمایشی را نپذیرفت؛ دوباره تلاش کن."
+                    })
+                }
+            }
+        }
+        val walkParams = LinearLayout.LayoutParams(-1, dp(42))
+        walkParams.bottomMargin = dp(8)
+        card.addView(walkTest, walkParams)
 
         val close = Button(this).apply {
             text = "توقف راهنما"
