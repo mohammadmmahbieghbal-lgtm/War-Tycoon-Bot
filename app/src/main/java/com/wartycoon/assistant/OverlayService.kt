@@ -23,6 +23,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 class OverlayService : Service() {
     companion object {
@@ -161,7 +162,7 @@ class OverlayService : Service() {
                 null,
                 workerHandler
             )
-            updateStatus("صفحه دریافت شد؛ دنبال نشانه‌های سبز می‌گردم…")
+            updateStatus("صفحه دریافت شد؛ دنبال مسیر سبز می‌گردم…")
         } catch (e: Exception) {
             updateStatus("خطا در شروع تحلیل صفحه: " + (e.message ?: "نامشخص"))
             stopSelf()
@@ -172,6 +173,7 @@ class OverlayService : Service() {
         val now = System.currentTimeMillis()
         if (now - lastUpdate < 650) return
         lastUpdate = now
+
         val plane = image.planes[0]
         val buffer = plane.buffer
         val rowStride = plane.rowStride
@@ -179,38 +181,87 @@ class OverlayService : Service() {
         val data = ByteArray(buffer.remaining())
         buffer.get(data)
 
-        var sumX = 0L
-        var sumY = 0L
-        var count = 0
+        // Sample a coarse grid and ignore the extreme top/bottom HUD areas.
         val step = 4
         val width = image.width
         val height = image.height
-        var y = height / 8
-        while (y < height * 7 / 8) {
-            var x = 0
-            while (x < width) {
+        val startY = height / 10
+        val endY = height * 9 / 10
+        val columns = (width + step - 1) / step
+        val rows = ((endY - startY) + step - 1) / step
+        if (columns <= 0 || rows <= 0) return
+
+        val mask = BooleanArray(columns * rows)
+        for (gy in 0 until rows) {
+            val y = startY + gy * step
+            if (y >= endY) continue
+            for (gx in 0 until columns) {
+                val x = gx * step
+                if (x >= width) continue
                 val index = y * rowStride + x * pixelStride
-                if (index + 2 < data.size) {
-                    val red = data[index].toInt() and 0xFF
-                    val green = data[index + 1].toInt() and 0xFF
-                    val blue = data[index + 2].toInt() and 0xFF
-                    if (green > 105 && green > red * 1.35 && green > blue * 1.20 && red < 150) {
-                        sumX += x
-                        sumY += y
-                        count++
-                    }
-                }
-                x += step
+                if (index + 2 >= data.size) continue
+                val red = data[index].toInt() and 0xFF
+                val green = data[index + 1].toInt() and 0xFF
+                val blue = data[index + 2].toInt() and 0xFF
+                mask[gy * columns + gx] =
+                    green > 105 && green > red * 1.35 && green > blue * 1.20 && red < 150
             }
-            y += step
         }
 
-        if (count < 8) {
-            updateStatus("نشانه سبز واضحی پیدا نشد. زاویه دید بازی را تغییر دهید.")
+        // Keep the largest connected green region instead of averaging unrelated green UI pixels.
+        val visited = BooleanArray(mask.size)
+        val queue = IntArray(mask.size)
+        var bestCount = 0
+        var bestSumX = 0L
+        var bestSumY = 0L
+
+        for (start in mask.indices) {
+            if (!mask[start] || visited[start]) continue
+            var head = 0
+            var tail = 0
+            queue[tail++] = start
+            visited[start] = true
+            var componentCount = 0
+            var componentSumX = 0L
+            var componentSumY = 0L
+
+            while (head < tail) {
+                val current = queue[head++]
+                val gx = current % columns
+                val gy = current / columns
+                componentCount++
+                componentSumX += (gx * step + step / 2).coerceAtMost(width - 1)
+                componentSumY += (startY + gy * step + step / 2).coerceAtMost(height - 1)
+
+                for (oy in -1..1) {
+                    for (ox in -1..1) {
+                        if (ox == 0 && oy == 0) continue
+                        val nx = gx + ox
+                        val ny = gy + oy
+                        if (nx !in 0 until columns || ny !in 0 until rows) continue
+                        val next = ny * columns + nx
+                        if (mask[next] && !visited[next]) {
+                            visited[next] = true
+                            queue[tail++] = next
+                        }
+                    }
+                }
+            }
+
+            if (componentCount > bestCount) {
+                bestCount = componentCount
+                bestSumX = componentSumX
+                bestSumY = componentSumY
+            }
+        }
+
+        if (bestCount < 8) {
+            updateStatus("مسیر سبز واضحی پیدا نشد. زاویه دید یا روشنایی صفحه را تغییر دهید.")
             return
         }
-        val targetX = (sumX / count).toInt()
-        val targetY = (sumY / count).toInt()
+
+        val targetX = (bestSumX / bestCount).toInt()
+        val targetY = (bestSumY / bestCount).toInt()
         val dx = targetX - width / 2
         val dy = targetY - height / 2
         val horizontal = when {
@@ -224,11 +275,17 @@ class OverlayService : Service() {
             else -> "هم‌سطح"
         }
         val direction = if (horizontal == "وسط" && vertical == "هم‌سطح") {
-            "نشانه نزدیک مرکز صفحه است"
+            "نشانه سبز نزدیک مرکز صفحه است"
         } else {
             "نشانه سبز: $vertical، $horizontal"
         }
-        updateStatus("$direction\nقدرت نشانه: $count نمونه")
+        val confidence = when {
+            bestCount >= 80 -> "زیاد"
+            bestCount >= 25 -> "متوسط"
+            else -> "کم"
+        }
+        val distance = sqrt((dx.toDouble() * dx) + (dy.toDouble() * dy)).toInt()
+        updateStatus("$direction\nوضوح تشخیص: $confidence • $bestCount نمونه\nفاصله از مرکز: $distance پیکسل")
     }
 
     private fun updateStatus(message: String) {
