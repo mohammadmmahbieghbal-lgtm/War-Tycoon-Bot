@@ -6,7 +6,10 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.Image
@@ -18,6 +21,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
@@ -80,25 +84,77 @@ class OverlayService : Service() {
         }
     }
 
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
     private fun showOverlay() {
         if (panel != null) return
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        val content = LinearLayout(this).apply {
+
+        val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(18, 14, 18, 14)
-            setBackgroundColor(0xEE17212B.toInt())
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(12, 25, 39))
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.rgb(49, 91, 105))
+            }
         }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val liveDot = TextView(this).apply {
+            text = "●"
+            textSize = 15f
+            setTextColor(Color.rgb(62, 225, 158))
+        }
+        val heading = TextView(this).apply {
+            text = "  WAR TYCOON"
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+        }
+        val dragHint = TextView(this).apply {
+            text = "  ⠿"
+            textSize = 18f
+            setTextColor(Color.rgb(125, 151, 174))
+        }
+        header.addView(liveDot)
+        header.addView(heading)
+        header.addView(dragHint)
+        card.addView(header)
+
+        val divider = android.view.View(this).apply {
+            setBackgroundColor(Color.rgb(43, 66, 83))
+        }
+        val dividerParams = LinearLayout.LayoutParams(-1, dp(1))
+        dividerParams.topMargin = dp(9)
+        dividerParams.bottomMargin = dp(9)
+        card.addView(divider, dividerParams)
+
         statusView = TextView(this).apply {
-            text = "WAR TYCOON • تحلیل مسیر\nدر حال آماده‌سازی…"
-            textSize = 14f
-            setTextColor(0xFFFFFFFF.toInt())
+            text = "در حال آماده‌سازی راهنما…"
+            textSize = 13f
+            setTextColor(Color.rgb(215, 230, 240))
+            setPadding(dp(2), dp(3), dp(2), dp(7))
+            minWidth = dp(190)
         }
+        card.addView(statusView)
+
         val close = Button(this).apply {
-            text = "بستن راهنما"
+            text = "توقف راهنما"
+            textSize = 12f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(31, 53, 69))
+                cornerRadius = dp(11).toFloat()
+            }
             setOnClickListener { stopSelf() }
         }
-        content.addView(statusView)
-        content.addView(close)
+        card.addView(close, LinearLayout.LayoutParams(-1, dp(40)))
+
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -107,11 +163,35 @@ class OverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.END
-            x = 20
-            y = 120
+            x = dp(12)
+            y = dp(110)
         }
-        panel = content
-        windowManager?.addView(content, params)
+
+        var downX = 0f
+        var downY = 0f
+        var startX = 0
+        var startY = 0
+        header.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    startX = params.x
+                    startY = params.y
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    params.x = startX - (event.rawX - downX).toInt()
+                    params.y = startY + (event.rawY - downY).toInt()
+                    try { windowManager?.updateViewLayout(card, params) } catch (_: Exception) {}
+                    true
+                }
+                else -> true
+            }
+        }
+
+        panel = card
+        windowManager?.addView(card, params)
     }
 
     private fun beginCapture(intent: Intent) {
