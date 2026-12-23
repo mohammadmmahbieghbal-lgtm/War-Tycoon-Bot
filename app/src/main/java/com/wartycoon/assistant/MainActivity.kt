@@ -3,59 +3,161 @@ package com.wartycoon.assistant
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 
 class MainActivity : Activity() {
     private lateinit var info: TextView
     private val captureRequest = 4102
 
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun rounded(color: Int, radius: Int, stroke: Int = Color.TRANSPARENT): GradientDrawable {
+        return GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(radius).toFloat()
+            if (stroke != Color.TRANSPARENT) setStroke(dp(1), stroke)
+        }
+    }
+
+    private fun label(value: String, size: Float, color: Int, bold: Boolean = false): TextView {
+        return TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(color)
+            if (bold) setTypeface(typeface, Typeface.BOLD)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val layout = LinearLayout(this).apply {
+
+        val background = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(32, 48, 32, 32)
+            setPadding(dp(20), dp(24), dp(20), dp(20))
+            setBackgroundColor(Color.rgb(8, 15, 29))
         }
-        val title = TextView(this).apply {
-            text = "WAR TYCOON ASSISTANT"
-            textSize = 23f
+        val scroll = ScrollView(this).apply { isFillViewport = true }
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        val topLine = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        info = TextView(this).apply {
-            text = "نسخه 0.2 آزمایشی\n\nبرای تحلیل مسیرهای سبز، اجازه نمایش روی برنامه‌های دیگر و ضبط صفحه لازم است. تصویر فقط روی گوشی پردازش می‌شود."
-            textSize = 16f
-            setPadding(0, 24, 0, 24)
+        val logo = TextView(this).apply {
+            text = "W"
+            textSize = 25f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+            background = rounded(Color.rgb(20, 184, 126), 15)
+            layoutParams = LinearLayout.LayoutParams(dp(52), dp(52))
         }
+        val brand = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, 0, 0)
+            addView(label("WAR TYCOON", 20f, Color.WHITE, true))
+            addView(label("FIELD ASSISTANT  •  v0.3", 10f, Color.rgb(130, 153, 180), true))
+        }
+        topLine.addView(logo)
+        topLine.addView(brand)
+        content.addView(topLine)
+
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(20), dp(18), dp(20))
+            background = rounded(Color.rgb(18, 34, 54), 22, Color.rgb(35, 67, 88))
+        }
+        val badge = TextView(this).apply {
+            text = "●  SMART SCAN"
+            textSize = 10f
+            setTextColor(Color.rgb(72, 226, 169))
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        hero.addView(badge)
+        val headline = label("مسیرت رو پیدا کن.", 25f, Color.WHITE, true)
+        headline.setPadding(0, dp(10), 0, dp(5))
+        hero.addView(headline)
+        hero.addView(label("دستیار، نشانه‌های سبز روی صفحه بازی رو بررسی می‌کنه و جهت تقریبی رو بهت می‌گه.", 14f, Color.rgb(183, 199, 218)))
+        val scanHint = label("●  پردازش تصویر فقط روی همین گوشی انجام می‌شود", 11f, Color.rgb(72, 226, 169))
+        scanHint.setPadding(0, dp(14), 0, 0)
+        hero.addView(scanHint)
+        val heroParams = LinearLayout.LayoutParams(-1, -2)
+        heroParams.topMargin = dp(25)
+        content.addView(hero, heroParams)
+
+        val section = label("کنترل دستیار", 16f, Color.WHITE, true)
+        section.setPadding(dp(2), dp(24), 0, dp(12))
+        content.addView(section)
+
         val start = Button(this).apply {
-            text = "شروع راهنمای هوشمند"
+            text = "▶   شروع راهنمای هوشمند"
+            textSize = 15f
+            isAllCaps = false
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.rgb(5, 28, 25))
+            background = rounded(Color.rgb(61, 220, 157), 16)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
             setOnClickListener { beginAssistant() }
         }
+        content.addView(start, LinearLayout.LayoutParams(-1, dp(58)))
+
         val stop = Button(this).apply {
-            text = "توقف راهنما"
+            text = "■   توقف راهنما"
+            textSize = 14f
+            isAllCaps = false
+            setTextColor(Color.rgb(229, 238, 248))
+            background = rounded(Color.rgb(29, 43, 62), 16)
             setOnClickListener {
                 stopService(Intent(this@MainActivity, OverlayService::class.java))
-                info.text = "راهنما متوقف شد."
+                info.text = "راهنما متوقف شد. هر وقت خواستی دوباره شروعش کن."
             }
         }
-        layout.addView(title)
-        layout.addView(info)
-        layout.addView(start)
-        layout.addView(stop)
-        setContentView(layout)
+        val stopParams = LinearLayout.LayoutParams(-1, dp(52))
+        stopParams.topMargin = dp(10)
+        content.addView(stop, stopParams)
+
+        val statusCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(15), dp(16), dp(15))
+            background = rounded(Color.rgb(16, 27, 43), 17, Color.rgb(38, 57, 78))
+        }
+        statusCard.addView(label("وضعیت سیستم", 12f, Color.rgb(127, 153, 181), true))
+        info = label("●  آماده‌به‌کار\nبرای شروع، دکمه سبز را بزن.", 14f, Color.WHITE)
+        info.setPadding(0, dp(8), 0, 0)
+        statusCard.addView(info)
+        val statusParams = LinearLayout.LayoutParams(-1, -2)
+        statusParams.topMargin = dp(18)
+        content.addView(statusCard, statusParams)
+
+        val footer = label("راهنمای کمکی است؛ کنترل حرکت و بازی دست خودته.", 11f, Color.rgb(117, 139, 164))
+        footer.gravity = Gravity.CENTER
+        footer.setPadding(0, dp(22), 0, dp(8))
+        content.addView(footer)
+
+        scroll.addView(content)
+        background.addView(scroll)
+        setContentView(background)
     }
 
     private fun beginAssistant() {
         if (!Settings.canDrawOverlays(this)) {
-            info.text = "ابتدا اجازه نمایش روی برنامه‌های دیگر را فعال کنید."
+            info.text = "ابتدا اجازه نمایش روی برنامه‌های دیگر را فعال کن."
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             return
         }
         val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        info.text = "در پنجره بعدی اجازه ضبط صفحه را تأیید کنید."
+        info.text = "در پنجره بعدی اجازه ضبط صفحه را تأیید کن."
         startActivityForResult(manager.createScreenCaptureIntent(), captureRequest)
     }
 
@@ -70,7 +172,7 @@ class MainActivity : Activity() {
                     putExtra(OverlayService.EXTRA_RESULT_DATA, data)
                 }
                 startForegroundService(serviceIntent)
-                info.text = "راهنما فعال شد. بازی را باز کنید؛ مسیرهای سبز تحلیل می‌شوند."
+                info.text = "●  راهنمای هوشمند فعال شد!\nبازی را باز کن؛ نشانه‌های سبز تحلیل می‌شوند."
             } else {
                 info.text = "اجازه ضبط صفحه داده نشد؛ تحلیل مسیر فعال نشد."
             }
