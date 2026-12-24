@@ -61,6 +61,9 @@ class OverlayService : Service() {
     private var autoPausedForObstacle = false
     private var obstacleClearFrames = 0
     private var obstacleFrames = 0
+    private val connectionHandler = Handler(android.os.Looper.getMainLooper())
+    private var connectionAttempts = 0
+    private var waitingForAccessibility = false
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_START) {
@@ -273,33 +276,78 @@ class OverlayService : Service() {
     }
 
     private fun toggleAutoDrive() {
-        val controller = JoystickAccessibilityService.instance
-        if (autoDriveEnabled) {
+        if (autoDriveEnabled || waitingForAccessibility) {
             autoDriveEnabled = false
-            controller?.stopAutoSteering()
+            waitingForAccessibility = false
+            connectionHandler.removeCallbacksAndMessages(null)
+            JoystickAccessibilityService.instance?.stopAutoSteering()
             updateAutoButton()
             updateStatus("حرکت خودکار متوقف شد.")
-            return
-        }
-        if (controller == null) {
-            showAccessibilityConnectionHelp()
             return
         }
         if (!hasUsableRoute) {
             updateStatus("ابتدا خط سبز مأموریت را واضح در صفحه ببین تا مسیر تأیید شود.")
             return
         }
+        val controller = JoystickAccessibilityService.instance
+        if (controller == null) {
+            if (!isJoystickAccessibilityEnabled()) {
+                showAccessibilityConnectionHelp()
+            } else {
+                waitForAccessibilityConnection()
+            }
+            return
+        }
+        startAutoDriveWith(controller)
+    }
+
+    private fun startAutoDriveWith(controller: JoystickAccessibilityService) {
         autoPausedForObstacle = false
         obstacleClearFrames = 0
-        autoDriveEnabled = controller.startAutoSteering(latestRouteOffsetRatio)
+        val started = controller.startAutoSteering(latestRouteOffsetRatio)
+        autoDriveEnabled = started
         updateAutoButton()
-        updateStatus(if (autoDriveEnabled) "حرکت خودکار فعال شد؛ مسیر سبز را دنبال می‌کنم." else "شروع حرکت خودکار انجام نشد؛ سرویس دسترس‌پذیری را بررسی کن.")
+        updateStatus(
+            if (started) "اتصال جوی‌استیک برقرار شد؛ حرکت خودکار فعال است."
+            else "سرویس وصل است اما اندروید فرمان لمس را نپذیرفت. بازی را در پیش‌زمینه بیاور و دوباره شروع کن."
+        )
+    }
+
+    private fun waitForAccessibilityConnection() {
+        waitingForAccessibility = true
+        connectionAttempts = 0
+        updateAutoButton()
+        updateStatus("دسترسی فعال است؛ در حال برقراری اتصال سرویس کنترل…")
+        val retry = object : Runnable {
+            override fun run() {
+                if (!waitingForAccessibility) return
+                val controller = JoystickAccessibilityService.instance
+                if (controller != null) {
+                    waitingForAccessibility = false
+                    if (hasUsableRoute) startAutoDriveWith(controller)
+                    else {
+                        updateAutoButton()
+                        updateStatus("سرویس متصل شد؛ خط سبز را در صفحه واضح کن و دوباره شروع را بزن.")
+                    }
+                    return
+                }
+                connectionAttempts++
+                if (connectionAttempts >= 20) {
+                    waitingForAccessibility = false
+                    updateAutoButton()
+                    updateStatus("اتصال سرویس برقرار نشد. در تنظیمات دسترس‌پذیری، سرویس War Tycoon Assistant را خاموش و روشن کن؛ سپس برنامه را باز کن.")
+                    return
+                }
+                connectionHandler.postDelayed(this, 500)
+            }
+        }
+        connectionHandler.postDelayed(retry, 500)
     }
 
     private fun updateAutoButton() {
         autoButton?.post {
             autoButton?.text = when {
-                !autoDriveEnabled -> "▶  شروع حرکت خودکار"
+                waitingForAccessibility -> "…  در حال اتصال سرویس"\n                !autoDriveEnabled -> "▶  شروع حرکت خودکار"
                 autoPausedForObstacle -> "⏸  توقف موقت؛ بررسی مسیر"
                 else -> "■  توقف حرکت خودکار"
             }
