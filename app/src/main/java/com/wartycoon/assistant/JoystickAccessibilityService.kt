@@ -21,18 +21,28 @@ class JoystickAccessibilityService : AccessibilityService() {
     private var lastY = 0f
     private var desiredOffset = 0f
 
+    private fun recordState(value: String) {
+        getSharedPreferences("service_diagnostics", MODE_PRIVATE).edit()
+            .putString("last_state", value)
+            .putLong("last_state_time", System.currentTimeMillis())
+            .apply()
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        recordState("CONNECTED")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
 
     override fun onInterrupt() {
+        recordState("INTERRUPTED")
         stopAutoSteering()
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
+        recordState("UNBOUND")
         if (instance === this) instance = null
         stopAutoSteering()
         return super.onUnbind(intent)
@@ -98,12 +108,15 @@ class JoystickAccessibilityService : AccessibilityService() {
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
+                recordState("GESTURE_COMPLETED")
                 if (autoActive && token == generation) continueAutoStroke(token)
             }
             override fun onCancelled(gestureDescription: GestureDescription?) {
+                recordState("GESTURE_CANCELLED")
                 if (token == generation) { autoActive = false; currentStroke = null }
             }
         }, mainHandler)
+        recordState(if (accepted) "GESTURE_ACCEPTED" else "GESTURE_REJECTED")
         if (!accepted && token == generation) { autoActive = false; currentStroke = null }
         return accepted
     }
@@ -119,6 +132,7 @@ class JoystickAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        recordState("DESTROYED")
         stopAutoSteering()
         if (instance === this) instance = null
         super.onDestroy()
