@@ -703,7 +703,8 @@ class OverlayService : Service() {
 
         // A stable visual waypoint is calculated ahead of the nearest path segment.
         // This is guidance only and does not inject touch input into the game.
-        val targetX = (nearX * 0.70f + middleX * 0.30f).toInt()
+        // Look slightly ahead on the corridor instead of chasing only the nearest pixels.
+        val targetX = (nearX * 0.45f + middleX * 0.35f + farX * 0.20f).toInt()
         val rawOffset = targetX - centerX
         smoothedTargetOffset = if (!hasSmoothedTarget) {
             rawOffset.toFloat().also { hasSmoothedTarget = true }
@@ -719,14 +720,17 @@ class OverlayService : Service() {
         }
         previousRouteCandidateX = nearX
 
-        // Proportional + derivative steering: anticipate rapid bends and damp oscillation.
+        // Conservative proportional steering. Avoid a noisy derivative term:
+        // at variable capture rates it can reverse the joystick and create circular motion.
         val normalizedError = (offset / (width / 2f)).coerceIn(-1f, 1f)
-        val errorVelocity = if (hasPreviousControlError) (normalizedError - previousControlError) / 0.5f else 0f
         previousControlError = normalizedError
         hasPreviousControlError = true
-        val proportionalCommand = (normalizedError * 0.82f - errorVelocity * 0.10f).coerceIn(-0.85f, 0.85f)
-        filteredSteeringCommand = if (stableRouteFrames <= 1) proportionalCommand
-            else filteredSteeringCommand * 0.72f + proportionalCommand * 0.28f
+        val proportionalCommand = (normalizedError * 0.42f).coerceIn(-0.30f, 0.30f)
+        val filteredCommand = if (stableRouteFrames <= 1) proportionalCommand
+            else filteredSteeringCommand * 0.78f + proportionalCommand * 0.22f
+        val maxCommandStep = 0.08f
+        filteredSteeringCommand += (filteredCommand - filteredSteeringCommand)
+            .coerceIn(-maxCommandStep, maxCommandStep)
 
         val position = when {
             nearX < centerX - width / 12 -> "مسیر نزدیک در سمت چپ است"
@@ -769,7 +773,7 @@ class OverlayService : Service() {
         }
         obstacleFrames = 0
         hasUsableRoute = confidence != "کم" && stableRouteFrames >= 2
-        latestRouteOffsetRatio = filteredSteeringCommand.coerceIn(-0.85f, 0.85f)
+        latestRouteOffsetRatio = filteredSteeringCommand.coerceIn(-0.30f, 0.30f)
         if (autoDriveEnabled) {
             if (!hasUsableRoute) {
                 if (!autoPausedForObstacle) {
