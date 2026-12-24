@@ -58,6 +58,9 @@ class OverlayService : Service() {
     private var smoothedTargetOffset = 0f
     private var hasSmoothedTarget = false
     private var routeMissingFrames = 0
+    private var autoPausedForObstacle = false
+    private var obstacleClearFrames = 0
+    private var obstacleFrames = 0
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_START) {
@@ -286,6 +289,8 @@ class OverlayService : Service() {
             updateStatus("ابتدا خط سبز مأموریت را واضح در صفحه ببین تا مسیر تأیید شود.")
             return
         }
+        autoPausedForObstacle = false
+        obstacleClearFrames = 0
         autoDriveEnabled = controller.startAutoSteering(latestRouteOffsetRatio)
         updateAutoButton()
         updateStatus(if (autoDriveEnabled) "حرکت خودکار فعال شد؛ مسیر سبز را دنبال می‌کنم." else "شروع حرکت خودکار انجام نشد؛ سرویس دسترس‌پذیری را بررسی کن.")
@@ -293,7 +298,11 @@ class OverlayService : Service() {
 
     private fun updateAutoButton() {
         autoButton?.post {
-            autoButton?.text = if (autoDriveEnabled) "■  توقف حرکت خودکار" else "▶  شروع حرکت خودکار"
+            autoButton?.text = when {
+                !autoDriveEnabled -> "▶  شروع حرکت خودکار"
+                autoPausedForObstacle -> "⏸  توقف موقت؛ بررسی مسیر"
+                else -> "■  توقف حرکت خودکار"
+            }
         }
     }
 
@@ -374,32 +383,43 @@ class OverlayService : Service() {
         val rows = ((endY - startY) + step - 1) / step
         if (columns <= 0 || rows <= 0) return
 
-        // Conservative visual cues in the forward corridor; ambiguous obstacles stop automation.
+        // Detect a closed red barrier by its shape, not by isolated red pixels.
+        // This reduces false positives from HUD accents and scenery.
         var redGatePixels = 0
         var corridorPixels = 0
+        var barrierRows = 0
+        var previousBarrierRow = false
         var horizontalEdgeRows = 0
         var previousRowLuma = -1
-        for (sy in (height * 30 / 100) until (height * 72 / 100) step 8) {
+        for (sy in (height * 32 / 100) until (height * 76 / 100) step 8) {
             var lumaSum = 0L
             var samples = 0
-            for (sx in (width * 38 / 100) until (width * 62 / 100) step 8) {
+            var redInRow = 0
+            for (sx in (width * 34 / 100) until (width * 66 / 100) step 8) {
                 val pixelIndex = sy * rowStride + sx * pixelStride
                 if (pixelIndex + 2 >= data.size) continue
                 val r = data[pixelIndex].toInt() and 0xFF
                 val g = data[pixelIndex + 1].toInt() and 0xFF
                 val b = data[pixelIndex + 2].toInt() and 0xFF
                 corridorPixels++
-                if (r > 125 && r > g * 1.45 && r > b * 1.35) redGatePixels++
+                if (r > 135 && r > g * 1.55 && r > b * 1.40) {
+                    redGatePixels++
+                    redInRow++
+                }
                 lumaSum += (r * 3 + g * 6 + b).toLong()
                 samples++
             }
+            val barrierRow = samples >= 3 && redInRow.toFloat() / samples >= 0.55f
+            if (barrierRow && previousBarrierRow) barrierRows++
+            previousBarrierRow = barrierRow
             if (samples > 0) {
                 val rowLuma = (lumaSum / samples).toInt()
                 if (previousRowLuma >= 0 && abs(rowLuma - previousRowLuma) > 34) horizontalEdgeRows++
                 previousRowLuma = rowLuma
             }
         }
-        val possibleClosedGate = corridorPixels > 0 && redGatePixels.toFloat() / corridorPixels > 0.16f
+        val redRatio = if (corridorPixels > 0) redGatePixels.toFloat() / corridorPixels else 0f
+        val possibleClosedGate = barrierRows >= 1 && redRatio > 0.18f
         val possibleStairs = horizontalEdgeRows >= 3
 
         val mask = BooleanArray(columns * rows)
@@ -507,9 +527,10 @@ class OverlayService : Service() {
         if (bestCount < 8) {
             routeMissingFrames++
             hasUsableRoute = false
-            if (autoDriveEnabled && routeMissingFrames >= 2) {
-                autoDriveEnabled = false
+            if (autoDriveEnabled && routeMissingFrames >= 2 && !autoPausedForObstacle) {
                 JoystickAccessibilityService.instance?.stopAutoSteering()
+                autoPausedForObstacle = true
+                obstacleClearFrames = 0
                 updateAutoButton()
             }
             if (routeMissingFrames >= 4) {
@@ -571,25 +592,51 @@ class OverlayService : Service() {
             else -> "کم"
         }
 
-        if (possibleClosedGate) {
+        val nearRouteMissing = !hasNear && hasMiddle && hasFar
+        val possibleWall = nearRouteMissing && horizontalEdgeRows >= 2
+        val obstacleDetected = possibleClosedGate || possibleWall
+
+        if (obstacleDetected) {
+            obstacleFrames++
             hasUsableRoute = false
-            if (autoDriveEnabled) {
-                autoDriveEnabled = false
+            if (autoDriveEnabled && !autoPausedForObstacle) {
                 JoystickAccessibilityService.instance?.stopAutoSteering()
+                autoPausedForObstacle = true
+                obstacleClearFrames = 0
                 updateAutoButton()
             }
-            updateStatus("مانع قرمز احتمالی در مسیر جلو دیده شد؛ حرکت خودکار متوقف شد.")
+            val obstacleLabel = if (possibleClosedGate) "درِ بسته یا مانع قرمز" else "مانع یا دیوار احتمالی"
+            updateStatus("$obstacleLabel در مسیر جلو تشخیص داده شد. حرکت متوقف می‌ماند تا مسیر دوباره واضح دیده شود.")
             return
         }
+        obstacleFrames = 0
         hasUsableRoute = confidence != "کم"
         latestRouteOffsetRatio = (offset / (width / 2f)).coerceIn(-1f, 1f)
         if (autoDriveEnabled) {
-            if (hasUsableRoute) {
-                JoystickAccessibilityService.instance?.updateAutoSteering(latestRouteOffsetRatio)
+            if (!hasUsableRoute) {
+                if (!autoPausedForObstacle) {
+                    JoystickAccessibilityService.instance?.stopAutoSteering()
+                    autoPausedForObstacle = true
+                    obstacleClearFrames = 0
+                    updateAutoButton()
+                }
+            } else if (autoPausedForObstacle) {
+                obstacleClearFrames++
+                if (obstacleClearFrames >= 3) {
+                    val resumed = JoystickAccessibilityService.instance
+                        ?.startAutoSteering(latestRouteOffsetRatio) == true
+                    if (resumed) {
+                        autoPausedForObstacle = false
+                        obstacleClearFrames = 0
+                        updateStatus("مسیر دوباره واضح شد؛ حرکت خودکار از مسیر سبز ادامه یافت.")
+                    } else {
+                        updateStatus("مسیر پیدا شد، اما کنترل جوی‌استیک وصل نیست؛ حرکت همچنان متوقف است.")
+                    }
+                } else {
+                    updateStatus("مانع رد شده یا از دید خارج شده؛ در حال تأیید دوباره مسیر… ($obstacleClearFrames/3)")
+                }
             } else {
-                autoDriveEnabled = false
-                JoystickAccessibilityService.instance?.stopAutoSteering()
-                updateAutoButton()
+                JoystickAccessibilityService.instance?.updateAutoSteering(latestRouteOffsetRatio)
             }
         }
         val distance = sqrt(
@@ -600,7 +647,8 @@ class OverlayService : Service() {
         updateStatus(
             "$position\n$routeTurn\n$steeringHint\n" +
             "نقطه هدف: ${((targetX * 100) / width).coerceIn(0, 100)}٪ عرض صفحه\n" +
-            (if (possibleStairs) "نشانه‌های پله یا لبه افقی دیده شد؛ مسیر با احتیاط بررسی شود.\n" else "") +
+            (if (possibleStairs) "نشانه‌های پله یا لبه افقی دیده شد؛ سرعت و مسیر را با احتیاط بررسی کن.\n" else "") +
+            (if (autoPausedForObstacle) "حرکت خودکار موقتاً متوقف است؛ برای ادامه باید مسیر ۳ فریم واضح باشد.\n" else "") +
             "وضوح تشخیص: $confidence • $bestCount نمونه\n" +
             "فاصله تقریبی از مرکز: $distance پیکسل"
         )
