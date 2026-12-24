@@ -60,6 +60,9 @@ class OverlayService : Service() {
     private var routeMissingFrames = 0
     private var autoPausedForObstacle = false
     private var obstacleClearFrames = 0
+    private var destinationX = -1
+    private var destinationY = -1
+    private var destinationStableFrames = 0
     private var obstacleFrames = 0
     private val connectionHandler = Handler(android.os.Looper.getMainLooper())
     private var connectionAttempts = 0
@@ -496,6 +499,75 @@ class OverlayService : Service() {
             }
         }
 
+        // Find compact, approximately circular green components as destination markers.
+        val markerVisited = BooleanArray(mask.size)
+        val markerQueue = IntArray(mask.size)
+        var markerX = -1
+        var markerY = -1
+        var markerScore = Float.NEGATIVE_INFINITY
+        for (start in mask.indices) {
+            if (!mask[start] || markerVisited[start]) continue
+            var head = 0
+            var tail = 0
+            markerQueue[tail++] = start
+            markerVisited[start] = true
+            var count = 0
+            var minX = columns
+            var maxX = -1
+            var minY = rows
+            var maxY = -1
+            var sumX = 0L
+            var sumY = 0L
+            while (head < tail) {
+                val current = markerQueue[head++]
+                val gx = current % columns
+                val gy = current / columns
+                count++
+                minX = minOf(minX, gx)
+                maxX = maxOf(maxX, gx)
+                minY = minOf(minY, gy)
+                maxY = maxOf(maxY, gy)
+                sumX += gx
+                sumY += gy
+                for (oy in -1..1) for (ox in -1..1) {
+                    if (ox == 0 && oy == 0) continue
+                    val nx = gx + ox
+                    val ny = gy + oy
+                    if (nx !in 0 until columns || ny !in 0 until rows) continue
+                    val next = ny * columns + nx
+                    if (mask[next] && !markerVisited[next]) {
+                        markerVisited[next] = true
+                        markerQueue[tail++] = next
+                    }
+                }
+            }
+            val boxW = maxX - minX + 1
+            val boxH = maxY - minY + 1
+            if (count < 18 || boxW < 6 || boxH < 6) continue
+            val ratio = boxW.toFloat() / boxH.toFloat()
+            val fill = count.toFloat() / (boxW * boxH).toFloat()
+            if (ratio !in 0.65f..1.45f || maxOf(boxW, boxH) > (columns * 0.24f).toInt()) continue
+            if (fill !in 0.12f..0.92f) continue
+            val score = (1f - abs(1f - ratio)) * 0.65f + fill * 0.35f
+            if (score > markerScore) {
+                markerScore = score
+                markerX = (((sumX / count) * step) + step / 2).toInt().coerceIn(0, width - 1)
+                markerY = (startY + ((sumY / count) * step) + step / 2).toInt().coerceIn(0, height - 1)
+            }
+        }
+        if (markerX >= 0 && markerY >= 0) {
+            val closeToPrevious = destinationX >= 0 &&
+                abs(markerX - destinationX) < width * 0.08f &&
+                abs(markerY - destinationY) < height * 0.10f
+            destinationStableFrames = if (closeToPrevious) destinationStableFrames + 1 else 1
+            destinationX = markerX
+            destinationY = markerY
+        } else {
+            destinationStableFrames = 0
+            destinationX = -1
+            destinationY = -1
+        }
+
         // Track the largest connected green component across three vertical bands.
         val visited = BooleanArray(mask.size)
         val queue = IntArray(mask.size)
@@ -701,12 +773,27 @@ class OverlayService : Service() {
             (height - (bestSumY / bestCount).toInt()).toDouble().let { it * it }
         ).toInt()
 
+        val destinationStatus = if (destinationStableFrames >= 3) {
+            val horizontal = when {
+                destinationX < centerX - width / 12 -> "سمت چپ"
+                destinationX > centerX + width / 12 -> "سمت راست"
+                else -> "تقریباً روبه‌رو"
+            }
+            val vertical = when {
+                destinationY < height * 0.38f -> "بالای تصویر؛ ممکن است روی طبقه یا سکوی مرتفع باشد"
+                destinationY > height * 0.68f -> "پایین تصویر؛ احتمالاً نزدیک‌تر به سطح دید است"
+                else -> "در بخش میانی تصویر؛ ارتفاع واقعی از تصویر قطعی نیست"
+            }
+            "مقصد احتمالی: دایره سبز، $horizontal. $vertical.\n"
+        } else {
+            "دایره سبز مقصد هنوز با اطمینان تأیید نشده است.\n"
+        }
         updateStatus(
-            "$position\n$routeTurn\n$steeringHint\n" +
-            "نقطه هدف: ${((targetX * 100) / width).coerceIn(0, 100)}٪ عرض صفحه\n" +
+            "$destinationStatus$position\n$routeTurn\n$steeringHint\n" +
+            "نقطه راهنمای مسیر: \${((targetX * 100) / width).coerceIn(0, 100)}٪ عرض صفحه\n" +
             (if (possibleStairs) "نشانه‌های پله یا لبه افقی دیده شد؛ سرعت و مسیر را با احتیاط بررسی کن.\n" else "") +
             (if (autoPausedForObstacle) "حرکت خودکار موقتاً متوقف است؛ برای ادامه باید مسیر ۳ فریم واضح باشد.\n" else "") +
-            "وضوح تشخیص: $confidence • $bestCount نمونه\n" +
+            "وضوح تشخیص مسیر: $confidence • $bestCount نمونه\n" +
             "فاصله تقریبی از مرکز: $distance پیکسل"
         )
     }
