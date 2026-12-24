@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
+import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -162,12 +163,7 @@ class OverlayService : Service() {
             setOnClickListener {
                 val controller = JoystickAccessibilityService.instance
                 if (controller == null) {
-                    updateStatus("برای کنترل جوی‌استیک، سرویس دسترس‌پذیری برنامه را فعال کن.")
-                    try {
-                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    } catch (_: Exception) {
-                        updateStatus("تنظیمات دسترس‌پذیری گوشی را باز کن و سرویس War Tycoon Assistant را فعال کن.")
-                    }
+                    showAccessibilityConnectionHelp()
                 } else {
                     val accepted = controller.walkForwardForTest()
                     updateStatus(if (accepted) {
@@ -249,6 +245,30 @@ class OverlayService : Service() {
         windowManager?.addView(card, params)
     }
 
+    private fun isJoystickAccessibilityEnabled(): Boolean {
+        val enabled = Settings.Secure.getString(
+            contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        val expected = ComponentName(this, JoystickAccessibilityService::class.java)
+        return enabled.split(':').any { flattened ->
+            val component = ComponentName.unflattenFromString(flattened)
+            component?.packageName == expected.packageName &&
+                component.className == expected.className
+        }
+    }
+
+    private fun showAccessibilityConnectionHelp() {
+        if (!isJoystickAccessibilityEnabled()) {
+            updateStatus("سرویس دسترس‌پذیری خاموش است؛ آن را در تنظیمات فعال کن.")
+            try {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: Exception) {}
+        } else {
+            updateStatus("دسترسی روشن است، اما سرویس هنوز به برنامه وصل نشده. برنامه را کامل ببند و دوباره باز کن؛ اگر حل نشد سرویس را یک‌بار خاموش و روشن کن.")
+        }
+    }
+
     private fun toggleAutoDrive() {
         val controller = JoystickAccessibilityService.instance
         if (autoDriveEnabled) {
@@ -259,8 +279,7 @@ class OverlayService : Service() {
             return
         }
         if (controller == null) {
-            updateStatus("ابتدا سرویس دسترس‌پذیری جوی‌استیک را فعال کن.")
-            try { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
+            showAccessibilityConnectionHelp()
             return
         }
         if (!hasUsableRoute) {
