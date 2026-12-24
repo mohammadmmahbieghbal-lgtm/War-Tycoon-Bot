@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import kotlin.math.abs
+import kotlin.math.pow
 
 class JoystickAccessibilityService : AccessibilityService() {
     companion object {
@@ -62,7 +63,7 @@ class JoystickAccessibilityService : AccessibilityService() {
 
     fun startAutoSteering(offsetRatio: Float): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || autoActive) return false
-        desiredOffset = offsetRatio.coerceIn(-1f, 1f)
+        desiredOffset = offsetRatio.coerceIn(-0.85f, 0.85f)
         val metrics = resources.displayMetrics
         lastX = metrics.widthPixels * 0.16f
         lastY = metrics.heightPixels * 0.80f
@@ -76,7 +77,11 @@ class JoystickAccessibilityService : AccessibilityService() {
     }
 
     fun updateAutoSteering(offsetRatio: Float) {
-        if (autoActive) desiredOffset = offsetRatio.coerceIn(-1f, 1f)
+        if (autoActive) {
+            val target = offsetRatio.coerceIn(-0.85f, 0.85f)
+            // Smooth incoming corrections so small vision changes do not jerk the joystick.
+            desiredOffset = desiredOffset * 0.68f + target * 0.32f
+        }
     }
 
     fun stopAutoSteering() {
@@ -93,12 +98,15 @@ class JoystickAccessibilityService : AccessibilityService() {
 
     private fun steeringEndpoint(offset: Float): Pair<Float, Float> {
         val metrics = resources.displayMetrics
-        val maxHorizontal = 38f * metrics.density
+        val maxHorizontal = 44f * metrics.density
         val forward = 48f * metrics.density
-        val deadZone = if (abs(offset) < 0.08f) 0f else offset
+        val deadZone = if (abs(offset) < 0.10f) 0f else offset
+        val shapedOffset = if (deadZone == 0f) 0f else {
+            kotlin.math.sign(deadZone) * abs(deadZone).pow(1.25f)
+        }
         val centerX = metrics.widthPixels * 0.16f
         val centerY = metrics.heightPixels * 0.80f
-        val x = (centerX + deadZone * maxHorizontal).coerceIn(1f, metrics.widthPixels - 1f)
+        val x = (centerX + shapedOffset * maxHorizontal).coerceIn(1f, metrics.widthPixels - 1f)
         val y = (centerY - forward).coerceIn(1f, metrics.heightPixels - 1f)
         return Pair(x, y)
     }
