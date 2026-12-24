@@ -662,14 +662,20 @@ class OverlayService : Service() {
                 obstacleClearFrames = 0
                 updateAutoButton()
             }
+            val markerMessage = if (destinationStableFrames >= 3) {
+                "دایره سبز مقصد شناسایی شد؛ موقعیت افقی: ${(destinationX * 100 / width).coerceIn(0, 100)}٪ عرض صفحه. ارتفاع واقعی/طبقه از یک تصویر قطعی نیست.\\n"
+            } else {
+                "دایره سبز مقصد هنوز تأیید نشده است.\\n"
+            }
             if (routeMissingFrames >= 4) {
                 updateStatus(
-                    "خط سبز چند لحظه دیده نشده است.\n" +
-                    "ممکن است مسیر از دید خارج یا موقتاً پوشیده شده باشد.\n" +
+                    markerMessage +
+                    "خط سبز مسیر چند لحظه دیده نشده است.\\n" +
+                    "ممکن است مسیر از دید خارج یا موقتاً پوشیده شده باشد.\\n" +
                     "پایان مأموریت تأیید نشده؛ نشانگر مقصد را بررسی کن."
                 )
             } else {
-                updateStatus("خط سبز پیدا نشد؛ دوربین بازی را طوری تنظیم کن که مسیر دیده شود.")
+                updateStatus(markerMessage + "خط سبز پیدا نشد؛ دوربین بازی را طوری تنظیم کن که مسیر دیده شود.")
             }
             hasSmoothedTarget = false
             return
