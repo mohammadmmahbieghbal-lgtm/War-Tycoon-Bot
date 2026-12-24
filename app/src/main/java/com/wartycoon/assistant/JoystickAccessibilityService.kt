@@ -21,9 +21,22 @@ class JoystickAccessibilityService : AccessibilityService() {
     private var lastY = 0f
     private var desiredOffset = 0f
 
-    override fun onServiceConnected() { super.onServiceConnected(); instance = this }
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instance = this
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
-    override fun onInterrupt() { stopAutoSteering() }
+
+    override fun onInterrupt() {
+        stopAutoSteering()
+    }
+
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
+        if (instance === this) instance = null
+        stopAutoSteering()
+        return super.onUnbind(intent)
+    }
 
     fun walkForwardForTest(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
