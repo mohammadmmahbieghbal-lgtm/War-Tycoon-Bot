@@ -264,6 +264,14 @@ class OverlayService : Service() {
         }
     }
 
+    private fun accessibilityDiagnostic(): String {
+        val prefs = getSharedPreferences("service_diagnostics", Context.MODE_PRIVATE)
+        val state = prefs.getString("last_state", "NO_CALLBACK") ?: "NO_CALLBACK"
+        val time = prefs.getLong("last_state_time", 0L)
+        val age = if (time > 0L) ((System.currentTimeMillis() - time) / 1000L).coerceAtLeast(0L) else -1L
+        return if (age >= 0L) "وضعیت آخر سرویس: $state (حدود $age ثانیه قبل)" else "هنوز هیچ اتصال ثبت‌شده‌ای از سرویس دریافت نشده است."
+    }
+
     private fun showAccessibilityConnectionHelp() {
         if (!isJoystickAccessibilityEnabled()) {
             updateStatus("سرویس دسترس‌پذیری خاموش است؛ آن را در تنظیمات فعال کن.")
@@ -271,7 +279,7 @@ class OverlayService : Service() {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             } catch (_: Exception) {}
         } else {
-            updateStatus("دسترسی روشن است، اما سرویس هنوز به برنامه وصل نشده. برنامه را کامل ببند و دوباره باز کن؛ اگر حل نشد سرویس را یک‌بار خاموش و روشن کن.")
+            updateStatus("دسترسی روشن است، اما اتصال سرویس در دسترس نیست.\n${accessibilityDiagnostic()}\nسرویس را در تنظیمات یک‌بار خاموش و روشن کن.")
         }
     }
 
@@ -335,7 +343,7 @@ class OverlayService : Service() {
                 if (connectionAttempts >= 20) {
                     waitingForAccessibility = false
                     updateAutoButton()
-                    updateStatus("اتصال سرویس برقرار نشد. در تنظیمات دسترس‌پذیری، سرویس War Tycoon Assistant را خاموش و روشن کن؛ سپس برنامه را باز کن.")
+                    updateStatus("اتصال سرویس برقرار نشد.\n${accessibilityDiagnostic()}\nدر تنظیمات دسترس‌پذیری سرویس را خاموش و روشن کن.")
                     return
                 }
                 connectionHandler.postDelayed(this, 500)
