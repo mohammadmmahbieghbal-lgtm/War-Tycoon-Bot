@@ -374,6 +374,34 @@ class OverlayService : Service() {
         val rows = ((endY - startY) + step - 1) / step
         if (columns <= 0 || rows <= 0) return
 
+        // Conservative visual cues in the forward corridor; ambiguous obstacles stop automation.
+        var redGatePixels = 0
+        var corridorPixels = 0
+        var horizontalEdgeRows = 0
+        var previousRowLuma = -1
+        for (sy in (height * 30 / 100) until (height * 72 / 100) step 8) {
+            var lumaSum = 0L
+            var samples = 0
+            for (sx in (width * 38 / 100) until (width * 62 / 100) step 8) {
+                val pixelIndex = sy * rowStride + sx * pixelStride
+                if (pixelIndex + 2 >= data.size) continue
+                val r = data[pixelIndex].toInt() and 0xFF
+                val g = data[pixelIndex + 1].toInt() and 0xFF
+                val b = data[pixelIndex + 2].toInt() and 0xFF
+                corridorPixels++
+                if (r > 125 && r > g * 1.45 && r > b * 1.35) redGatePixels++
+                lumaSum += (r * 3 + g * 6 + b).toLong()
+                samples++
+            }
+            if (samples > 0) {
+                val rowLuma = (lumaSum / samples).toInt()
+                if (previousRowLuma >= 0 && abs(rowLuma - previousRowLuma) > 34) horizontalEdgeRows++
+                previousRowLuma = rowLuma
+            }
+        }
+        val possibleClosedGate = corridorPixels > 0 && redGatePixels.toFloat() / corridorPixels > 0.16f
+        val possibleStairs = horizontalEdgeRows >= 3
+
         val mask = BooleanArray(columns * rows)
         for (gy in 0 until rows) {
             val y = startY + gy * step
@@ -543,6 +571,16 @@ class OverlayService : Service() {
             else -> "کم"
         }
 
+        if (possibleClosedGate) {
+            hasUsableRoute = false
+            if (autoDriveEnabled) {
+                autoDriveEnabled = false
+                JoystickAccessibilityService.instance?.stopAutoSteering()
+                updateAutoButton()
+            }
+            updateStatus("مانع قرمز احتمالی در مسیر جلو دیده شد؛ حرکت خودکار متوقف شد.")
+            return
+        }
         hasUsableRoute = confidence != "کم"
         latestRouteOffsetRatio = (offset / (width / 2f)).coerceIn(-1f, 1f)
         if (autoDriveEnabled) {
@@ -562,6 +600,7 @@ class OverlayService : Service() {
         updateStatus(
             "$position\n$routeTurn\n$steeringHint\n" +
             "نقطه هدف: ${((targetX * 100) / width).coerceIn(0, 100)}٪ عرض صفحه\n" +
+            (if (possibleStairs) "نشانه‌های پله یا لبه افقی دیده شد؛ مسیر با احتیاط بررسی شود.\n" else "") +
             "وضوح تشخیص: $confidence • $bestCount نمونه\n" +
             "فاصله تقریبی از مرکز: $distance پیکسل"
         )
