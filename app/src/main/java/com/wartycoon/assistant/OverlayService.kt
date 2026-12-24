@@ -347,7 +347,8 @@ class OverlayService : Service() {
     private fun updateAutoButton() {
         autoButton?.post {
             autoButton?.text = when {
-                waitingForAccessibility -> "…  در حال اتصال سرویس"\n                !autoDriveEnabled -> "▶  شروع حرکت خودکار"
+                waitingForAccessibility -> "…  در حال اتصال سرویس"
+                !autoDriveEnabled -> "▶  شروع حرکت خودکار"
                 autoPausedForObstacle -> "⏸  توقف موقت؛ بررسی مسیر"
                 else -> "■  توقف حرکت خودکار"
             }
