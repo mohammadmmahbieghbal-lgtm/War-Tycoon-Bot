@@ -276,14 +276,18 @@ class MainActivity : Activity() {
 
 
     private fun beginAssistant() {
-        if (!Settings.canDrawOverlays(this)) {
-            info.text = "ابتدا اجازه نمایش روی برنامه‌های دیگر را فعال کن."
-            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-            return
+        try {
+            if (!Settings.canDrawOverlays(this)) {
+                info.text = "ابتدا اجازه نمایش روی برنامه‌های دیگر را فعال کن."
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                return
+            }
+            val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            info.text = "در حال بازکردن پنجره اجازه ضبط صفحه…"
+            startActivityForResult(manager.createScreenCaptureIntent(), captureRequest)
+        } catch (e: Exception) {
+            info.text = "شروع راهنما انجام نشد: ${e.javaClass.simpleName} — ${e.message ?: "خطای نامشخص"}"
         }
-        val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        info.text = "در پنجره بعدی اجازه ضبط صفحه را تأیید کن."
-        startActivityForResult(manager.createScreenCaptureIntent(), captureRequest)
     }
 
     @Deprecated("Deprecated by Android; retained for broad device compatibility")
