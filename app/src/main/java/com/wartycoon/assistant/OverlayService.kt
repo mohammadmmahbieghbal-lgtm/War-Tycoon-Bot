@@ -790,7 +790,7 @@ class OverlayService : Service() {
         }
         updateStatus(
             "$destinationStatus$position\n$routeTurn\n$steeringHint\n" +
-            "نقطه راهنمای مسیر: \${((targetX * 100) / width).coerceIn(0, 100)}٪ عرض صفحه\n" +
+            "نقطه راهنمای مسیر: ${((targetX * 100) / width).coerceIn(0, 100)}٪ عرض صفحه\n" +
             (if (possibleStairs) "نشانه‌های پله یا لبه افقی دیده شد؛ سرعت و مسیر را با احتیاط بررسی کن.\n" else "") +
             (if (autoPausedForObstacle) "حرکت خودکار موقتاً متوقف است؛ برای ادامه باید مسیر ۳ فریم واضح باشد.\n" else "") +
             "وضوح تشخیص مسیر: $confidence • $bestCount نمونه\n" +
