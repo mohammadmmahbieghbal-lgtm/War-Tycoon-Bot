@@ -64,6 +64,11 @@ class OverlayService : Service() {
     private var destinationY = -1
     private var destinationStableFrames = 0
     private var obstacleFrames = 0
+    private var previousRouteCandidateX = -1
+    private var stableRouteFrames = 0
+    private var previousControlError = 0f
+    private var filteredSteeringCommand = 0f
+    private var hasPreviousControlError = false
     private val connectionHandler = Handler(android.os.Looper.getMainLooper())
     private var connectionAttempts = 0
     private var waitingForAccessibility = false
@@ -662,10 +667,13 @@ class OverlayService : Service() {
                 obstacleClearFrames = 0
                 updateAutoButton()
             }
+            stableRouteFrames = 0
+            previousRouteCandidateX = -1
+            hasPreviousControlError = false
             val markerMessage = if (destinationStableFrames >= 3) {
-                "دایره سبز مقصد شناسایی شد؛ موقعیت افقی: ${(destinationX * 100 / width).coerceIn(0, 100)}٪ عرض صفحه. ارتفاع واقعی/طبقه از یک تصویر قطعی نیست.\\n"
+                "دایره سبز مقصد شناسایی شد؛ موقعیت افقی: ${(destinationX * 100 / width).coerceIn(0, 100)}٪ عرض صفحه. ارتفاع واقعی/طبقه از یک تصویر قطعی نیست.\n"
             } else {
-                "دایره سبز مقصد هنوز تأیید نشده است.\\n"
+                "دایره سبز مقصد هنوز تأیید نشده است.\n"
             }
             if (routeMissingFrames >= 4) {
                 updateStatus(
@@ -704,6 +712,21 @@ class OverlayService : Service() {
         }
         val offset = smoothedTargetOffset.toInt()
         val routeShift = farX - nearX
+        if (previousRouteCandidateX >= 0 && abs(nearX - previousRouteCandidateX) < width * 0.06f) {
+            stableRouteFrames++
+        } else {
+            stableRouteFrames = 1
+        }
+        previousRouteCandidateX = nearX
+
+        // Proportional + derivative steering: anticipate rapid bends and damp oscillation.
+        val normalizedError = (offset / (width / 2f)).coerceIn(-1f, 1f)
+        val errorVelocity = if (hasPreviousControlError) (normalizedError - previousControlError) / 0.5f else 0f
+        previousControlError = normalizedError
+        hasPreviousControlError = true
+        val proportionalCommand = (normalizedError * 0.82f - errorVelocity * 0.10f).coerceIn(-0.85f, 0.85f)
+        filteredSteeringCommand = if (stableRouteFrames <= 1) proportionalCommand
+            else filteredSteeringCommand * 0.72f + proportionalCommand * 0.28f
 
         val position = when {
             nearX < centerX - width / 12 -> "مسیر نزدیک در سمت چپ است"
@@ -745,8 +768,8 @@ class OverlayService : Service() {
             return
         }
         obstacleFrames = 0
-        hasUsableRoute = confidence != "کم"
-        latestRouteOffsetRatio = (offset / (width / 2f)).coerceIn(-1f, 1f)
+        hasUsableRoute = confidence != "کم" && stableRouteFrames >= 2
+        latestRouteOffsetRatio = filteredSteeringCommand.coerceIn(-0.85f, 0.85f)
         if (autoDriveEnabled) {
             if (!hasUsableRoute) {
                 if (!autoPausedForObstacle) {
@@ -799,7 +822,7 @@ class OverlayService : Service() {
             "نقطه راهنمای مسیر: ${((targetX * 100) / width).coerceIn(0, 100)}٪ عرض صفحه\n" +
             (if (possibleStairs) "نشانه‌های پله یا لبه افقی دیده شد؛ سرعت و مسیر را با احتیاط بررسی کن.\n" else "") +
             (if (autoPausedForObstacle) "حرکت خودکار موقتاً متوقف است؛ برای ادامه باید مسیر ۳ فریم واضح باشد.\n" else "") +
-            "وضوح تشخیص مسیر: $confidence • $bestCount نمونه\n" +
+            "وضوح تشخیص مسیر: $confidence • $bestCount نمونه • پایداری: $stableRouteFrames فریم\n" +
             "فاصله تقریبی از مرکز: $distance پیکسل"
         )
     }
