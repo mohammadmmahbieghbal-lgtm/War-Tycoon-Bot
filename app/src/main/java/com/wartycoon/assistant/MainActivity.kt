@@ -189,10 +189,12 @@ class MainActivity : Activity() {
                 val latestVersion = json.optString("tag_name").removePrefix("v")
                 val assets = json.optJSONArray("assets") ?: throw Exception("فایل نصب در انتشار پیدا نشد.")
                 var apkUrl: String? = null
+                var expectedApkSize = -1L
                 for (i in 0 until assets.length()) {
                     val asset = assets.getJSONObject(i)
                     if (asset.optString("name").endsWith(".apk", true)) {
                         apkUrl = asset.optString("browser_download_url")
+                        expectedApkSize = asset.optLong("size", -1L)
                         break
                     }
                 }
@@ -203,18 +205,57 @@ class MainActivity : Activity() {
                     return@Thread
                 }
 
-                runOnUiThread { info.text = "نسخه $latestVersion پیدا شد؛ در حال دریافت فایل…" }
+                runOnUiThread { info.text = "نسخه $latestVersion پیدا شد؛ اتصال به سرور دانلود…" }
                 val downloadConnection = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 15000
-                    readTimeout = 30000
+                    connectTimeout = 30000
+                    readTimeout = 120000
                     instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "WarTycoonAssistant")
+                    setRequestProperty("Accept", "application/octet-stream")
                 }
+                val response = downloadConnection.responseCode
+                if (response != HttpURLConnection.HTTP_OK) {
+                    val detail = downloadConnection.errorStream?.bufferedReader()?.use { it.readText() }?.take(180)
+                    throw Exception("سرور فایل را نداد (HTTP $response)" + if (detail.isNullOrBlank()) "" else ": $detail")
+                }
+                val contentLength = downloadConnection.contentLengthLong
+                val apkPart = File(cacheDir, "war-tycoon-update.apk.part")
                 val apkFile = File(cacheDir, "war-tycoon-update.apk")
-                downloadConnection.inputStream.use { input ->
-                    apkFile.outputStream().use { output -> input.copyTo(output) }
+                apkPart.delete()
+                downloadConnection.inputStream.buffered().use { input ->
+                    apkPart.outputStream().buffered().use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        var downloaded = 0L
+                        var lastUiUpdate = 0L
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                            downloaded += count
+                            val now = System.currentTimeMillis()
+                            if (now - lastUiUpdate >= 700) {
+                                lastUiUpdate = now
+                                val percent = if (contentLength > 0) (downloaded * 100 / contentLength).toInt() else -1
+                                runOnUiThread {
+                                    info.text = if (percent >= 0) {
+                                        "در حال دریافت نسخه $latestVersion… $percent٪"
+                                    } else {
+                                        "در حال دریافت نسخه $latestVersion… ${downloaded / 1024} کیلوبایت"
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 downloadConnection.disconnect()
+                if (!apkPart.exists() || apkPart.length() == 0L) throw Exception("فایل دانلودشده خالی است.")
+                if (expectedApkSize > 0 && apkPart.length() != expectedApkSize) {
+                    throw Exception("دانلود ناقص بود (${apkPart.length()} از $expectedApkSize بایت). دوباره تلاش کن.")
+                }
+                if (apkFile.exists()) apkFile.delete()
+                if (!apkPart.renameTo(apkFile)) throw Exception("ذخیره فایل نصب در گوشی ناموفق بود.")
 
+                runOnUiThread { info.text = "دانلود کامل شد؛ در حال بازکردن نصب‌کننده…" }
                 val apkUri = FileProvider.getUriForFile(this, "$packageName.provider", apkFile)
                 val installIntent = Intent(Intent.ACTION_VIEW).apply {
                     setDataAndType(apkUri, "application/vnd.android.package-archive")
