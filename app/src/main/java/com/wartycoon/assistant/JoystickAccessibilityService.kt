@@ -63,7 +63,7 @@ class JoystickAccessibilityService : AccessibilityService() {
 
     fun startAutoSteering(offsetRatio: Float): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || autoActive) return false
-        desiredOffset = offsetRatio.coerceIn(-0.85f, 0.85f)
+        desiredOffset = offsetRatio.coerceIn(-0.30f, 0.30f)
         val metrics = resources.displayMetrics
         lastX = metrics.widthPixels * 0.16f
         lastY = metrics.heightPixels * 0.80f
@@ -78,9 +78,10 @@ class JoystickAccessibilityService : AccessibilityService() {
 
     fun updateAutoSteering(offsetRatio: Float) {
         if (autoActive) {
-            val target = offsetRatio.coerceIn(-0.85f, 0.85f)
-            // Smooth incoming corrections so small vision changes do not jerk the joystick.
-            desiredOffset = desiredOffset * 0.68f + target * 0.32f
+            val target = offsetRatio.coerceIn(-0.30f, 0.30f)
+            // Rate-limited, low-gain correction prevents rapid left-right reversals.
+            val smoothed = desiredOffset * 0.82f + target * 0.18f
+            desiredOffset += (smoothed - desiredOffset).coerceIn(-0.045f, 0.045f)
         }
     }
 
@@ -98,9 +99,9 @@ class JoystickAccessibilityService : AccessibilityService() {
 
     private fun steeringEndpoint(offset: Float): Pair<Float, Float> {
         val metrics = resources.displayMetrics
-        val maxHorizontal = 44f * metrics.density
-        val forward = 48f * metrics.density
-        val deadZone = if (abs(offset) < 0.10f) 0f else offset
+        val maxHorizontal = 25f * metrics.density
+        val forward = 42f * metrics.density
+        val deadZone = if (abs(offset) < 0.14f) 0f else offset
         val shapedOffset = if (deadZone == 0f) 0f else {
             kotlin.math.sign(deadZone) * abs(deadZone).pow(1.25f)
         }
